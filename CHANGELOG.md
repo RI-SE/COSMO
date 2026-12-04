@@ -7,7 +7,19 @@ All notable changes to COSMO are documented here. Format follows
 > (commits where `version` changed in `pyproject.toml`, and the commits between them). Dates are those
 > commit dates. They are best-effort summaries and may be incomplete.
 
-## [0.8.0] – 2026-11-24
+## [0.8.1] – 2026-12-04
+
+### Fixed
+- `--flight-record-sequence` (`cosmo convert`, `cosmo correct`) now defaults to `auto`: the flight-record
+  segment whose length matches the video (from `--srt`, else the OpenLABEL frame span) is used, and logged.
+  Before, segment 0 was always used; when a flight record held several recordings (e.g. a short take-off
+  clip first), camera height, gimbal pitch and yaw came from the wrong recording. This affected oblique
+  correction, `--camera-uncertainty` and the vehicle-height uncertainty (which uses the flight record even
+  with `--bbox-correction none`), plus the fallback start time and position. Matching is by length, not
+  start time, because the drone clock can be wrong. A warning is logged when no segment is within 5 s / 5 %
+  of the video length (e.g. one recording split into several segments); the closest one is used.
+  Outputs made with a multi-segment flight record should be converted again.
+
 
 ### Changed
 - Every OpenLABEL file COSMO writes now follows the **SAVANT OpenLABEL schema 1.3.0** (SAVANT ≥ 2.6.6), which covers COSMO's cuboids, world coordinate system and per-object `num`/`text`: the companion (`*.companion.json`, was `schema_version` `1.1`) and `cosmo-correct` output in all `--output-coords` modes. One constant, `cosmo.converters.openlabel_version.SAVANT_SCHEMA_VERSION`.

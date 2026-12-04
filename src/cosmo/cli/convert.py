@@ -120,8 +120,9 @@ Examples:
     ob = ap.add_argument_group("oblique correction")
     ob.add_argument("--flight-record", metavar="PATH",
                     help="Path to FlightRecord_*.video_stats.json for oblique correction")
-    ob.add_argument("--flight-record-sequence", type=int, default=0, metavar="N",
-                    help="Sequence index within the flight record (default: 0)")
+    ob.add_argument("--flight-record-sequence", type=int_or_auto, default=None, metavar="N|auto",
+                    help="Segment index within the flight record. 'auto' (default) picks the segment whose "
+                         "length matches the video (from --srt, else the annotated frames)")
     ob.add_argument("--bbox-correction", choices=["none", "analytical", "3d"], default="none",
                     help="Bbox correction mode (default: none)")
     ob.add_argument("--camera-model", default="mavic3pro-standard",
@@ -179,7 +180,7 @@ Examples:
     env.add_argument("--srt", metavar="PATH",
                      help="DJI SRT subtitle file of the annotated video (per-frame time, GPS, exposure). "
                           "Drives frame timing and OSI environmental_conditions")
-    env.add_argument("--frame-offset", type=_frame_offset_arg, default=None, metavar="N|auto",
+    env.add_argument("--frame-offset", type=int_or_auto, default=None, metavar="N|auto",
                      help="Annotated frame k is SRT frame k+N. 'auto' (default) reads it from the --prov-in "
                           "chain: FieldDataLab vidrectify output before 2026-10-21 dropped the first frame (N=1)")
     env.add_argument("--timezone", default="Europe/Stockholm", metavar="IANA",
@@ -202,8 +203,8 @@ Examples:
     return ap
 
 
-def _frame_offset_arg(value: str) -> Optional[int]:
-    """Parse --frame-offset: 'auto' -> None (detect), otherwise an integer."""
+def int_or_auto(value: str) -> Optional[int]:
+    """Parse an 'N|auto' option: 'auto' -> None (detect), otherwise an integer."""
     if value.lower() == "auto":
         return None
     try:

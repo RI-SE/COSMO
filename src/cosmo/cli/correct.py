@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cosmo.cli.convert import int_or_auto
 from cosmo.converters.openlabel_version import stamp_output
 
 _COORD_SYSTEM_NAME = "world"
@@ -107,8 +108,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--calibration", required=False, help="Path to legacy calibration JSON")
     ap.add_argument("--flight-record", required=True, metavar="PATH",
                     help="Path to FlightRecord_*.video_stats.json")
-    ap.add_argument("--flight-record-sequence", type=int, default=0, metavar="N",
-                    help="Sequence index within the flight record (default: 0)")
+    ap.add_argument("--flight-record-sequence", type=int_or_auto, default=None, metavar="N|auto",
+                    help="Segment index within the flight record. 'auto' (default) picks the segment whose "
+                         "length matches the annotated frames")
     ap.add_argument("--bbox-correction", choices=["analytical", "3d"], default="analytical",
                     help="Bbox correction mode (default: analytical)")
     ap.add_argument("--camera-model", default="mavic3pro-standard",
@@ -333,9 +335,10 @@ def main(argv=None) -> int:
         angle_wrap,
         build_towed_by,
         load_alignment,
+        openlabel_frame_span,
         parse_openlabel,
     )
-    _, H, _ = load_alignment(args.calibration, args.georef_data, None)
+    fps, H, _ = load_alignment(args.calibration, args.georef_data, None)
     if H is None:
         ap.error("No homography found. Provide --georef-data or --calibration.")
 
@@ -344,9 +347,18 @@ def main(argv=None) -> int:
     proj_string = _read_proj_string(args.georef_data)
 
     # Build camera + corrector
-    from cosmo.corrections import BboxCorrector, load_camera_from_flight_record
+    from cosmo.corrections import (
+        BboxCorrector,
+        load_camera_from_flight_record,
+        select_flight_record_sequence,
+    )
+    sequence_id = args.flight_record_sequence
+    if sequence_id is None:
+        n_frames = openlabel_frame_span(ol)
+        sequence_id, msg = select_flight_record_sequence(args.flight_record, n_frames / fps if n_frames else None)
+        print(f"[COSMO] {msg}", flush=True)
     cam = load_camera_from_flight_record(
-        args.flight_record, args.flight_record_sequence,
+        args.flight_record, sequence_id,
         args.camera_model, args.hfov_deg,
     )
     corrector = BboxCorrector(cam, H, mode=args.bbox_correction, proj_string=proj_string,

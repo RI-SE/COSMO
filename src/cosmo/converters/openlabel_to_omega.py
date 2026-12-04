@@ -545,6 +545,16 @@ def _latest_vec_number(vec: Any, name: str) -> Optional[float]:
         return None
 
 
+def openlabel_frame_span(ol: Dict[str, Any]) -> int:
+    """Number of video frames an OpenLABEL file spans (highest frame index + 1); 0 if it has none."""
+    root = ol.get("openlabel", ol)
+    raw_frames = root.get("frames") or {}
+    if isinstance(raw_frames, list):
+        return len(raw_frames)
+    indices = [int(k) for k in raw_frames if str(k).isdigit()]
+    return max(indices) + 1 if indices else 0
+
+
 def parse_openlabel(ol: Dict[str, Any]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     root = ol.get("openlabel", ol)
 
