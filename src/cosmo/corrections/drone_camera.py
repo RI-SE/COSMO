@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
 import numpy as np
 
@@ -70,6 +71,47 @@ class DroneCamera:
         else:
             cam_y /= norm
         return np.stack([cam_x, cam_y, cam_z], axis=0)
+
+
+# A flight record holds one segment per recording; the video's segment differs from it by less than this
+SEGMENT_MATCH_TOLERANCE_S = 5.0
+
+
+def _segment_duration_s(seq: dict) -> float | None:
+    """Length of a video_stats segment from its time_range, or None."""
+    tr = seq.get("time_range") or {}
+    try:
+        start = datetime.fromisoformat(tr["start"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(tr["end"].replace("Z", "+00:00"))
+    except (KeyError, AttributeError, ValueError):
+        return None
+    return (end - start).total_seconds()
+
+
+def select_flight_record_sequence(path: str, video_duration_s: float | None) -> tuple[int, str]:
+    """Pick the video_stats segment whose length matches the video; returns (index, log message).
+
+    Matches by length, not start time, because the drone clock (and so the flight record) can be wrong by hours.
+    Falls back to segment 0 when there is one segment or the video length is unknown.
+    """
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    seqs = data.get("sequences", data if isinstance(data, list) else [data])
+    if len(seqs) <= 1:
+        return 0, "flight record has one segment"
+    if not video_duration_s:
+        return 0, f"flight record has {len(seqs)} segments but the video length is unknown; using segment 0"
+    durations = [_segment_duration_s(s) for s in seqs]
+    candidates = [(abs(d - video_duration_s), i) for i, d in enumerate(durations) if d is not None]
+    if not candidates:
+        return 0, f"flight record has {len(seqs)} segments without time ranges; using segment 0"
+    diff, best = min(candidates)
+    lengths = ", ".join("?" if d is None else f"{d:.0f}" for d in durations)
+    msg = (f"flight record segment {best} of {len(seqs)} matches the video length {video_duration_s:.1f} s "
+           f"(segment lengths {lengths} s)")
+    if diff > max(SEGMENT_MATCH_TOLERANCE_S, 0.05 * video_duration_s):
+        msg = f"Warning: no flight record segment matches the video length; closest is {msg}"
+    return best, msg
 
 
 def load_camera_from_flight_record(

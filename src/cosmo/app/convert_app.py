@@ -17,7 +17,7 @@ import json
 import re
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -50,7 +50,7 @@ class ConvertConfig:
 
     # oblique correction
     flight_record: Optional[str] = None
-    flight_record_sequence: int = 0
+    flight_record_sequence: Optional[int] = None  # None: pick the segment matching the video length
     bbox_correction: str = "none"   # "none" | "analytical" | "3d"
     camera_model: str = "mavic3pro-standard"
     hfov_deg: Optional[float] = None
@@ -189,6 +189,36 @@ def _get_converter_or_raise():
 # ------------------------------------------------------------------------------------------
 # Public API
 # ------------------------------------------------------------------------------------------
+def _video_duration_s(cfg: ConvertConfig, openlabel_path: Path) -> Optional[float]:
+    """Length of the annotated video: from the SRT if given, else from the OpenLABEL frame span."""
+    if cfg.srt:
+        from cosmo.converters.environment import parse_srt
+        frames = parse_srt(str(Path(cfg.srt).expanduser().resolve()))
+        if len(frames) >= 2:
+            span = (frames[-1].local_time - frames[0].local_time).total_seconds()
+            return span * len(frames) / (len(frames) - 1)
+    from cosmo.converters.openlabel_to_omega import load_alignment, openlabel_frame_span
+    georef_path = str(Path(cfg.georef_data).expanduser().resolve()) if cfg.georef_data else None
+    calib_path = str(Path(cfg.calibration).expanduser().resolve()) if cfg.calibration else None
+    fps = load_alignment(calib_path, georef_path, cfg.fps)[0]
+    with open(openlabel_path, encoding="utf-8") as f:
+        n_frames = openlabel_frame_span(json.load(f))
+    return n_frames / fps if n_frames and fps else None
+
+
+def _resolve_flight_record_sequence(cfg: ConvertConfig, openlabel_path: Path,
+                                    log_fn: Optional[LogFn]) -> ConvertConfig:
+    """Fill in the flight-record segment when it is 'auto' (None)."""
+    if not cfg.flight_record or cfg.flight_record_sequence is not None:
+        return cfg
+    from cosmo.corrections import select_flight_record_sequence
+    index, msg = select_flight_record_sequence(str(Path(cfg.flight_record).expanduser().resolve()),
+                                               _video_duration_s(cfg, openlabel_path))
+    if log_fn:
+        log_fn(f"[COSMO] {msg}")
+    return replace(cfg, flight_record_sequence=index)
+
+
 def _resolve_frame_offset(cfg: ConvertConfig, log_fn: Optional[LogFn]) -> Tuple[int, str]:
     """Offset between annotated-video frames and SRT frames: explicit, from provenance, or assumed 0."""
     from cosmo.converters.environment import frame_offset_from_provenance
@@ -306,6 +336,7 @@ def run_convert(cfg: ConvertConfig, log_fn: Optional[LogFn] = None) -> ConvertRe
         log_fn(f"[COSMO] OpenDRIVE embedded: {'yes' if cfg.opendrive else 'no'}")
 
     frame_offset, frame_offset_source = _resolve_frame_offset(cfg, log_fn)
+    cfg = _resolve_flight_record_sequence(cfg, openlabel_path, log_fn)
 
     # Oblique corrector if requested; else, with a flight record, an analytical one used only for the
     # vehicle-height uncertainty of input already corrected by `cosmo correct`
